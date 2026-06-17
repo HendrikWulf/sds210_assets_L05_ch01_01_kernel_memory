@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jupyter Kernel Memory Trap Visualizer</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            box-sizing: border-box;
+        }
+        .container {
+            width: 100%;
+            max-width: 800px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            border: 1px solid #e2e8f0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        h3 {
+            margin-top: 0;
+            color: #1e293b;
+            font-size: 1.2rem;
+            border-bottom: 2px solid #f1f5f9;
+            padding-bottom: 10px;
+            text-align: center;
+        }
+        .panels {
+            display: flex;
+            gap: 20px;
+            position: relative;
+        }
+        .panel {
+            flex: 1;
+            background: #f1f5f9;
+            border: 2px dashed #cbd5e1;
+            border-radius: 8px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 200px;
+            position: relative;
+        }
+        .panel-title {
+            font-size: 0.95rem;
+            font-weight: bold;
+            color: #475569;
+            margin-bottom: 20px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .file {
+            width: 120px;
+            height: 160px;
+            background: white;
+            border: 2px solid #94a3b8;
+            border-radius: 8px 24px 8px 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            transition: all 0.3s;
+            position: absolute;
+            top: 60px;
+        }
+        .file-v1 { border-color: #3b82f6; background: #eff6ff; color: #1d4ed8; }
+        .file-v2 { border-color: #10b981; background: #ecfdf5; color: #047857; }
+        .file-name { font-weight: bold; font-family: monospace; text-align: center; padding: 0 10px; }
+        .file-version { font-size: 1.5rem; font-weight: 900; margin-top: 10px; }
+        
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        button {
+            padding: 12px;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+            font-family: monospace;
+            cursor: pointer;
+            transition: background 0.2s, opacity 0.2s;
+            font-size: 0.95rem;
+        }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-import { background-color: #3b82f6; color: white; }
+        .btn-import:hover:not(:disabled) { background-color: #2563eb; }
+        .btn-edit { background-color: #f59e0b; color: white; }
+        .btn-edit:hover:not(:disabled) { background-color: #d97706; }
+        .btn-restart { background-color: #ef4444; color: white; }
+        .btn-restart:hover:not(:disabled) { background-color: #dc2626; }
+        
+        .explanation {
+            background: #e0f2fe;
+            border-left: 4px solid #0284c7;
+            padding: 15px;
+            border-radius: 4px;
+            color: #0369a1;
+            font-size: 0.95rem;
+            text-align: center;
+            line-height: 1.5;
+            min-height: 50px;
+        }
+        .warning-pulse {
+            animation: pulseWarning 1s ease;
+        }
+        @keyframes pulseWarning {
+            0% { transform: scale(1); border-color: #ef4444; background-color: #fef2f2; }
+            50% { transform: scale(1.05); border-color: #dc2626; background-color: #fee2e2; }
+            100% { transform: scale(1); border-color: #cbd5e1; background-color: #f1f5f9; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h3>The Kernel Memory Trap</h3>
+    
+    <div class="panels">
+        <div class="panel" id="hd-panel">
+            <div class="panel-title">Hard Drive (Storage)</div>
+            <div class="file file-v1" id="hd-file">
+                <div class="file-name">spatial_tools.py</div>
+                <div class="file-version">v1</div>
+            </div>
+        </div>
+
+        <div class="panel" id="ram-panel">
+            <div class="panel-title">Jupyter Kernel (RAM)</div>
+            </div>
+    </div>
+
+    <div class="controls">
+        <button class="btn-import" id="btn-import-1" onclick="importScript()">1. import spatial_tools</button>
+        <button class="btn-edit" id="btn-edit" onclick="editScript()" disabled>2. Edit & Save Script</button>
+        <button class="btn-import" id="btn-import-2" onclick="reimportScript()" disabled>3. import spatial_tools</button>
+        <button class="btn-restart" id="btn-restart" onclick="restartKernel()" disabled>4. Restart Kernel</button>
+    </div>
+    
+    <div class="explanation" id="explanation">
+        Your notebook is empty. Click <b>1. import spatial_tools</b> to load the script from your Hard Drive into the active Kernel RAM.
+    </div>
+</div>
+
+<script>
+    let driveVersion = 1;
+    let ramVersion = 0;
+
+    function importScript() {
+        if (ramVersion === 0) {
+            ramVersion = driveVersion;
+            renderRamFile();
+            document.getElementById('explanation').innerHTML = `<b>Success:</b> Python copied <code>spatial_tools.py (v${driveVersion})</code> into Kernel Memory. You can now use its functions!`;
+            
+            document.getElementById('btn-import-1').disabled = true;
+            if (driveVersion === 1) document.getElementById('btn-edit').disabled = false;
+        }
+    }
+
+    function editScript() {
+        driveVersion = 2;
+        const hdFile = document.getElementById('hd-file');
+        hdFile.className = 'file file-v2';
+        hdFile.querySelector('.file-version').textContent = 'v2';
+        
+        document.getElementById('explanation').innerHTML = `<b>Saved!</b> The file on your hard drive is now updated to <code>v2</code>. But look at the Kernel RAM—it still has <code>v1</code>!`;
+        
+        document.getElementById('btn-edit').disabled = true;
+        document.getElementById('btn-import-2').disabled = false;
+    }
+
+    function reimportScript() {
+        const ramPanel = document.getElementById('ram-panel');
+        ramPanel.classList.remove('warning-pulse');
+        void ramPanel.offsetWidth; // trigger reflow
+        ramPanel.classList.add('warning-pulse');
+
+        document.getElementById('explanation').innerHTML = `<b>Ignored!</b> Python sees that a module named <code>spatial_tools</code> is already in RAM. To save time, it ignores the import statement entirely. You are still using <code>v1</code>!`;
+        
+        document.getElementById('btn-import-2').disabled = true;
+        document.getElementById('btn-restart').disabled = false;
+    }
+
+    function restartKernel() {
+        ramVersion = 0;
+        const ramFile = document.getElementById('ram-file');
+        if (ramFile) ramFile.remove();
+
+        document.getElementById('explanation').innerHTML = `<b>Kernel Restarted!</b> Active memory has been wiped clean. Click <b>import</b> again to pull the freshest file into RAM.`;
+        
+        document.getElementById('btn-restart').disabled = true;
+        
+        // Transform btn-import-1 into the final step
+        const btn1 = document.getElementById('btn-import-1');
+        btn1.disabled = false;
+        btn1.innerHTML = "5. import spatial_tools";
+        btn1.onclick = finalImport;
+    }
+
+    function finalImport() {
+        ramVersion = driveVersion;
+        renderRamFile();
+        document.getElementById('explanation').innerHTML = `<b>Success!</b> The newly updated <code>v2</code> script is finally loaded into Kernel Memory. This is why restarting the kernel is required!`;
+        document.getElementById('btn-import-1').disabled = true;
+    }
+
+    function renderRamFile() {
+        const ramPanel = document.getElementById('ram-panel');
+        const file = document.createElement('div');
+        file.className = `file file-v${ramVersion}`;
+        file.id = 'ram-file';
+        file.innerHTML = `
+            <div class="file-name">spatial_tools.py</div>
+            <div class="file-version">v${ramVersion}</div>
+        `;
+        ramPanel.appendChild(file);
+    }
+</script>
+
+</body>
+</html>
